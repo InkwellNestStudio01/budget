@@ -195,6 +195,10 @@ svg text{fill:var(--ink)}
 }
 .sheet .nav a{padding:12px}
 @media print{.side,.tabbar,.fab,.topacts{display:none!important}.shell{display:block}}
+
+.confetti{position:fixed;inset:0;pointer-events:none;z-index:80}
+.streak{font-weight:700;font-size:13px;padding:6px 10px;border-radius:99px;background:color-mix(in srgb,var(--time) var(--mix),var(--card));white-space:nowrap}
+.btn.ghost.on{background:color-mix(in srgb,var(--lilac) var(--mix),var(--card))}
 </style>
 </head>
 <body>
@@ -215,7 +219,7 @@ svg text{fill:var(--ink)}
    Everything is stored in this browser (localStorage). No account, no bank link, no tracking. */
 'use strict';
 const DEMO = false;
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const KEY = DEMO ? 'inw-sts-demo-v1' : 'inw-sts-v1';
 
 /* ---------- small helpers ---------- */
@@ -253,10 +257,10 @@ const PALETTE = ['--expense','--income','--flow','--sage','--lilac','--time','--
 function freshState() {
   return {
     v: 1,
-    settings: { name: '', currency: 'USD', theme: 'auto', payFreq: 'biweekly', payAnchor: '', payAmount: 0, startBalance: 0, startDate: today(), cushion: 0, setupDone: false, lastBackup: null },
+    settings: { name: '', currency: 'USD', theme: 'auto', payFreq: 'biweekly', payAnchor: '', payAmount: 0, startBalance: 0, startDate: today(), cushion: 0, setupDone: false, lastBackup: null, focus: false, celebrate: true },
     cats: DEF_CATS.map(([id, name, budget]) => ({ id, name, budget, env: true, roll: true })),
     tx: [], bills: [], paid: {}, funds: [], debts: [], debtExtra: 0, debtMethod: 'avalanche',
-    plan: [], moves: [], archive: []
+    plan: [], moves: [], archive: [], wants: [], skipped: 0, checkins: []
   };
 }
 function load() {
@@ -398,6 +402,37 @@ function simulate(method, extra) {
 }
 const monthsOut = n => { const d = pd(today()); d.setDate(1); d.setMonth(d.getMonth() + n); return MON[d.getMonth()] + ' ' + d.getFullYear(); };
 
+/* ---------- ADHD-friendly helpers ---------- */
+function checkIn() { const t = today(); S.checkins = S.checkins || []; if (!S.checkins.includes(t)) { S.checkins.push(t); S.checkins = S.checkins.slice(-400); save(); } }
+function streak() { const set = new Set(S.checkins || []); let n = 0, d = today(); while (set.has(d) && n < 999) { n++; d = addD(d, -1); } return n; }
+function celebrate(big) {
+  if (S.settings.celebrate === false || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  const c = document.createElement('canvas'); c.className = 'confetti'; c.width = innerWidth; c.height = innerHeight; document.body.appendChild(c);
+  const x = c.getContext('2d'), cs = getComputedStyle(document.documentElement);
+  const cols = ['--income', '--savings', '--bills', '--expense', '--time', '--flow', '--debt'].map(v => cs.getPropertyValue(v).trim());
+  const N = big ? 160 : 70, P = [];
+  for (let i = 0; i < N; i++) P.push({ x: innerWidth / 2 + (Math.random() - .5) * 120, y: innerHeight * .45, vx: (Math.random() - .5) * (big ? 16 : 11), vy: -Math.random() * (big ? 15 : 11) - 3, r: Math.random() * 6 + 4, a: Math.random() * 6, va: (Math.random() - .5) * .3, c: cols[i % cols.length] });
+  let f = 0; (function tick() { x.clearRect(0, 0, c.width, c.height); for (const p of P) { p.vy += .35; p.x += p.vx; p.y += p.vy; p.a += p.va; x.save(); x.translate(p.x, p.y); x.rotate(p.a); x.fillStyle = p.c; x.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); x.restore(); } if (++f < 95) requestAnimationFrame(tick); else c.remove(); })();
+}
+const WAIT_H = 48;
+function wantLeft(w) { return Math.max(0, WAIT_H * 3600e3 - (Date.now() - w.ts)); }
+function hoursLeft(w) { const h = Math.ceil(wantLeft(w) / 3600e3); return h; }
+function wantsCard(cls) {
+  const ws = (S.wants || []).slice().sort((a, b) => wantLeft(a) - wantLeft(b));
+  const body = ws.length ? `<ul class="list">${ws.map(w => { const ready = wantLeft(w) === 0; return `<li><div class="grow"><div class="t">${esc(w.name)}</div><div class="s">${ready ? '<b class="good">48 hours are up.</b> Still want it?' : `Ready to decide in ${hoursLeft(w)} h`}</div></div><b class="nowrap">${fmt(w.amt)}</b>${ready ? `<button class="btn sm" data-act="wantbuy" data-id="${w.id}">Buy</button>` : ''}<button class="btn sm ghost" data-act="wantdrop" data-id="${w.id}" title="Let it go">Let go</button></li>`; }).join('')}</ul>` : `<div class="empty">Tempted by something? Park it here for 48 hours. Most urges pass, and the money stays put.</div>`;
+  return card('Pause list · 48 hours', '--lilac', body, { cls: cls || '', hd: `<button class="btn sm soft" style="--c:var(--lilac)" data-act="wantadd">+ Pause a buy</button>`, ft: (S.skipped || 0) > 0 ? `You've let go of <b class="good">${fmt0(S.skipped)}</b> in impulse buys. 🎉` : 'Letting go counts as a win.' });
+}
+function nudges(s) {
+  const t = today(), out = [];
+  const over = s.due.filter(x => x.d < t);
+  if (over.length) out.push(`<b>${esc(over[0].b.name)}</b> is ${diffD(over[0].d, t)} day${diffD(over[0].d, t) === 1 ? '' : 's'} overdue${over.length > 1 ? ` (+${over.length - 1} more)` : ''}. Tap the circle once it's paid.`);
+  const soon = billItems(t, addD(t, 1)).filter(x => !x.paid);
+  if (soon.length) out.push(`<b>${esc(soon[0].b.name)}</b> (${fmt(soon[0].b.amt)}) is due ${soon[0].d === t ? 'today' : 'tomorrow'}.`);
+  if (s.days <= 2 && S.settings.payAnchor) out.push(`Payday is ${s.days === 1 ? 'tomorrow' : 'in 2 days'}. You're almost there.`);
+  if (!S.tx.some(x => x.d === t && x.kind === 'exp') && new Date().getHours() >= 17) out.push(`Spent anything today? Logging it takes two taps.`);
+  return out.slice(0, 2);
+}
+
 /* ---------- UI plumbing ---------- */
 const ROUTES = [
   ['today', 'Today', '--savings', '◎'], ['budget', 'Monthly budget', '--income', '▤'], ['envelopes', 'Envelopes', '--expense', '✉'],
@@ -407,7 +442,7 @@ const ROUTES = [
 let route = 'today', viewMonth = ym(today()), selYear = +today().slice(0, 4);
 let deferredInstall = null;
 
-function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 function closeModal() { const o = $('.ov'); if (o) o.remove(); }
 function modal(title, body, opts = {}) {
   closeModal();
@@ -448,7 +483,7 @@ function header(title) {
   const n = S.settings.name.trim();
   const dark = document.documentElement.dataset.theme === 'dark';
   return `<div class="top"><div class="nameblock"><div class="who">${esc(n ? n + (/s$/i.test(n) ? "'" : "'s") : 'Your')}</div><div class="what">· ${esc(title)} ·</div></div>
-  <div class="topacts"><button class="icon-btn" data-act="theme" aria-label="Switch light or dark mode" title="Light / dark">${dark ? '☀' : '☾'}</button><button class="btn hide-m" data-act="add">+ Add spending</button></div></div>`;
+  <div class="topacts">${streak() > 1 ? `<span class="streak" title="Days in a row you checked in">🔥 ${streak()}-day streak</span>` : ''}<button class="btn ghost sm${S.settings.focus ? ' on' : ''}" data-act="focus" title="Focus mode shows only what matters today">${S.settings.focus ? '✕ Exit focus' : '◎ Focus'}</button><button class="icon-btn" data-act="theme" aria-label="Switch light or dark mode" title="Light / dark">${dark ? '☀' : '☾'}</button><button class="btn hide-m" data-act="add">+ Add spending</button></div></div>`;
 }
 
 function viewToday() {
@@ -464,16 +499,20 @@ function viewToday() {
   if (lp && st.payAmount > 0 && diffD(lp, t) <= 3 && !S.tx.some(x => x.kind === 'inc' && x.d >= lp)) {
     html += `<div class="banner" style="--c:var(--income)"><div class="grow"><b>Payday${lp === t ? ' today' : ' on ' + dayDate(lp)}!</b> Log your paycheck so your safe-to-spend number stays right.</div><button class="btn" data-act="logpay" data-d="${lp}">Log ${fmt(st.payAmount)} paycheck</button><button class="btn ghost sm" data-act="add" data-kind="inc">Different amount</button></div>`;
   }
+  const ng = nudges(s);
+  if (ng.length) html += `<div class="banner" style="--c:var(--bills)"><div class="grow">${ng.map(n => `<div>👉 ${n}</div>`).join('')}</div></div>`;
   const status = s.safe < 0 ? `<span class="neg"><b>Over by ${fmt(-s.safe)}.</b> Hold off on extras until payday.</span>` : s.perDay < 10 ? `<span>Tight but okay. About <b>${fmt(s.perDay)}</b> a day.</span>` : `<span class="good"><b>You're on track.</b></span> About <b>${fmt(s.perDay)}</b> a day.`;
   html += `<div class="grid">
   ${card('Safe to spend', '--savings', `<div class="big ${s.safe < 0 ? 'neg' : ''}">${fmt(s.safe)}</div><div>${status}</div><div class="calc">In your account <b>${fmt(s.bal)}</b> − bills due before payday <b>${fmt(s.dueTotal)}</b>${s.cushion ? ` − cushion <b>${fmt(s.cushion)}</b>` : ''}</div>`, { cls: 's2 tile', hd: `<button class="btn sm soft" style="--c:var(--savings)" data-act="fixbal">Match my bank</button>` })}
   ${card('Next payday', '--time', st.payAnchor ? `<div class="mid">${dayDate(s.np)}</div><div class="muted">${s.days} day${s.days === 1 ? '' : 's'} to go${st.payAmount ? ` · ${fmt(st.payAmount)} expected` : ''}</div>` : `<div class="muted">Add your pay schedule to count down to payday.</div><a class="btn sm" href="#/settings">Set pay schedule</a>`, { cls: 'tile' })}
   ${card('This month', '--flow', `<table><tbody><tr><td>Money in</td><td class="num">${fmt(ms.inc)}</td></tr><tr><td>Spent</td><td class="num">${fmt(ms.exp)}</td></tr><tr><td>Saved</td><td class="num">${fmt(ms.sav)}</td></tr><tr class="total"><td>Left so far</td><td class="num ${ms.left < 0 ? 'neg' : ''}">${fmt(ms.left)}</td></tr></tbody></table>`, { cls: 'tile' })}
-  </div><div class="grid">
+  </div>${S.settings.focus ? `<div class="grid">${card('Due before payday', '--bills', s.due.length ? `<ul class="list">${s.due.map(x => billRow(x, t)).join('')}</ul>` : `<div class="empty">Nothing due before payday. Nice.</div>`, { cls: 's2', ft: `<b>${fmt(s.dueTotal)}</b> set aside` })}${wantsCard('s2')}</div><p class="muted small" style="text-align:center">Focus mode is on: only today's essentials are showing. <a href="#" data-act="focus">Show everything</a></p>` : `<div class="grid">
   ${card('Due before payday', '--bills', s.due.length ? `<ul class="list">${s.due.map(x => billRow(x, t)).join('')}</ul>` : `<div class="empty">Nothing due before payday. Nice.</div>`, { cls: 's2', ft: `<b>${fmt(s.dueTotal)}</b> set aside for ${s.due.length} bill${s.due.length === 1 ? '' : 's'}`, hd: `<a class="btn sm soft" style="--c:var(--bills)" href="#/bills">Calendar</a>` })}
   ${card('Coming up · 30 days', '--debt', upcoming.length ? `<ul class="list">${upcoming.map(x => `<li><div class="grow"><div class="t">${esc(x.b.name)}</div><div class="s">${dayDate(x.d)}${x.d < t ? ' · <span class="tag">Late</span>' : ''}</div></div><b class="nowrap">${fmt(x.b.amt)}</b></li>`).join('')}</ul>` : `<div class="empty">No bills in the next 30 days.</div>`)}
   ${card('Savings & debt', '--sage', `<table><tbody><tr><td>Saved in funds</td><td class="num good"><b>${fmt0(funds)}</b></td></tr><tr><td>Still owed</td><td class="num"><b>${fmt0(owed)}</b></td></tr><tr><td>Debt-free</td><td class="num">${S.debts.some(d => d.bal > 0) ? (sim.ok ? monthsOut(sim.months) : 'raise payments') : (S.debts.length ? 'Done! 🎉' : '—')}</td></tr></tbody></table>`, { ft: `<a href="#/savings">Funds</a> · <a href="#/debt">Debt plan</a>` })}
-  </div>`;
+  </div>`}`;
+  if (S.settings.focus) return html;
+  html += `<div class="grid">${wantsCard('s4')}</div>`;
   const recent = S.tx.filter(x => x.d <= t).sort((a, b) => b.d.localeCompare(a.d) || (b.ts || 0) - (a.ts || 0)).slice(0, 6);
   html += `<div class="grid">${card('Latest activity', '--expense', recent.length ? txTable(recent) : `<div class="empty">Tap <b>+ Add spending</b> each time you spend. It takes two taps.</div>`, { cls: 's4' })}</div>`;
   return html;
@@ -672,7 +711,7 @@ function viewSettings() {
   const st = S.settings, file = location.protocol === 'file:';
   let html = header('Settings & backup');
   html += `<div class="grid">
-  ${card('You', '--income', `${field('Your name (shows at the top)', `<input type="text" data-chg="set" data-k="name" value="${esc(st.name)}" placeholder="e.g. Jordan">`)}${field('Currency', `<select data-chg="set" data-k="currency">${CURRENCIES.map(([v, l]) => `<option value="${v}"${st.currency === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}${field('Look', `<select data-chg="set" data-k="theme">${[['auto', 'Match my device'], ['peach', 'Peach Pastel (light)'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}"${st.theme === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}`, { cls: 's2' })}
+  ${card('You', '--income', `${field('Your name (shows at the top)', `<input type="text" data-chg="set" data-k="name" value="${esc(st.name)}" placeholder="e.g. Jordan">`)}${field('Currency', `<select data-chg="set" data-k="currency">${CURRENCIES.map(([v, l]) => `<option value="${v}"${st.currency === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}<label class="small" style="display:block;margin:4px 0 10px"><input type="checkbox" data-chg="setbool" data-k="focus" ${st.focus ? 'checked' : ''}> <b>Focus mode</b>: show only Today and + Add</label><label class="small" style="display:block;margin:0 0 12px"><input type="checkbox" data-chg="setbool" data-k="celebrate" ${st.celebrate !== false ? 'checked' : ''}> <b>Celebrations</b>: confetti for paid bills and wins</label>${field('Look', `<select data-chg="set" data-k="theme">${[['auto', 'Match my device'], ['peach', 'Peach Pastel (light)'], ['dark', 'Dark']].map(([v, l]) => `<option value="${v}"${st.theme === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}`, { cls: 's2' })}
   ${card('Pay schedule', '--time', `${field('How often you get paid', `<select data-chg="set" data-k="payFreq">${PAYFREQS.map(([v, l]) => `<option value="${v}"${st.payFreq === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}${field('A payday (any recent or upcoming one)', `<input type="date" data-chg="set" data-k="payAnchor" value="${esc(st.payAnchor)}">`)}${field('Typical take-home pay', `<input type="text" inputmode="decimal" data-chg="setnum" data-k="payAmount" value="${st.payAmount || ''}" placeholder="0.00">`)}`, { cls: 's2' })}
   </div><div class="grid">
   ${card('Account', '--savings', `${field('Starting balance (money in your account on the start date)', `<input type="text" inputmode="decimal" data-chg="setnum" data-k="startBalance" value="${st.startBalance}">`)}${field('Start date', `<input type="date" data-chg="set" data-k="startDate" value="${esc(st.startDate)}">`)}${field('Cushion to keep untouched (optional)', `<input type="text" inputmode="decimal" data-chg="setnum" data-k="cushion" value="${st.cushion || ''}" placeholder="0">`)}<p class="muted small">Your balance changes match the money you log. If it drifts from your bank, use <b>Match my bank</b> on Today.</p>`, { cls: 's2' })}
@@ -719,13 +758,16 @@ function render() {
   const setup = !S.settings.setupDone;
   const views = { today: viewToday, budget: viewBudget, envelopes: viewEnvelopes, paycheck: viewPaycheck, bills: viewBills, savings: viewSavings, debt: viewDebt, year: viewYear, settings: viewSettings };
   if (!views[route]) route = 'today';
+  const focus = !!S.settings.focus && !setup;
+  if (focus && !['today', 'settings'].includes(route)) { route = 'today'; history.replaceState(null, '', '#/today'); }
   const main = $('main');
   const y = window.scrollY;
   try { main.innerHTML = setup ? viewSetup() : views[route](); }
   catch (e) { console.error(e); main.innerHTML = `<div class="banner" style="--c:var(--debt)"><div class="grow"><b>Something went wrong showing this screen.</b> Your data is safe. Try another screen, or download a backup from Settings. (${esc(e.message)})</div></div>`; }
-  $('#nav').innerHTML = ROUTES.map(([k, l, c]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" style="--c:var(${c})"><span class="dot"></span>${l}</a>`).join('');
-  const tb = [['today', 'Today', '◎'], ['budget', 'Budget', '▤'], ['add'], ['bills', 'Bills', '▦'], ['more', 'More', '☰']];
-  $('#tabbar').innerHTML = tb.map(([k, l, ic]) => k === 'add' ? `<button class="addbtn" data-act="add" aria-label="Add spending"><span class="ic">+</span>Add</button>` : k === 'more' ? `<button data-act="more" class="${!['today', 'budget', 'bills'].includes(route) ? 'on' : ''}"><span class="ic">${ic}</span>${l}</button>` : `<a href="#/${k}" class="${route === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}</a>`).join('');
+  $('#nav').innerHTML = focus ? `<a href="#/today" class="on" style="--c:var(--savings)"><span class="dot"></span>Today</a><a href="#" data-act="focus" style="--c:var(--lilac)"><span class="dot"></span>Exit focus mode</a>` : ROUTES.map(([k, l, c]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" style="--c:var(${c})"><span class="dot"></span>${l}</a>`).join('');
+  const tb = focus ? [['today', 'Today', '◎'], ['add'], ['focusoff', 'Show all', '☰']] : [['today', 'Today', '◎'], ['budget', 'Budget', '▤'], ['add'], ['bills', 'Bills', '▦'], ['more', 'More', '☰']];
+  $('#tabbar').style.gridTemplateColumns = `repeat(${tb.length},1fr)`;
+  $('#tabbar').innerHTML = tb.map(([k, l, ic]) => k === 'add' ? `<button class="addbtn" data-act="add" aria-label="Add spending"><span class="ic">+</span>Add</button>` : k === 'focusoff' ? `<button data-act="focus"><span class="ic">${ic}</span>${l}</button>` : k === 'more' ? `<button data-act="more" class="${!['today', 'budget', 'bills'].includes(route) ? 'on' : ''}"><span class="ic">${ic}</span>${l}</button>` : `<a href="#/${k}" class="${route === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}</a>`).join('');
   $('#tabbar').classList.toggle('hide', setup); $('#nav').classList.toggle('hide', setup); $('.fab').classList.toggle('hide', setup);
   $('#installBtn').classList.toggle('hide', !deferredInstall);
   if (setup) bindSetup();
@@ -745,10 +787,11 @@ function quickAdd(opt = {}) {
   const expCats = [...S.cats.map(c => [c.id, c.name, catColor(c.id)])];
   const incSrc = ['Paycheck', 'Side income', 'Refund', 'Gift', 'Other income'];
   const body = `<div style="text-align:center;margin-bottom:12px"><div class="seg" role="tablist"><button type="button" class="${kind === 'exp' ? 'on' : ''}" data-k="exp">Spending</button><button type="button" class="${kind === 'inc' ? 'on' : ''}" data-k="inc">Income</button></div></div>
-   <input class="in amount-in" name="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount" autofocus>
+   <input class="in amount-in" name="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount" value="${opt.amt || ''}" autofocus>
    <p class="muted small" style="text-align:center;margin:8px 0 10px" id="qaHint">Type the amount, then tap a category to save.</p>
    <div class="chips" id="qaChips"></div>
-   <details style="margin-top:12px"><summary>Add a note or change the date</summary><div class="row">${field('Note', `<input type="text" name="note" placeholder="e.g. Trader Joe's">`)}${field('Date', `<input type="date" name="d" value="${today()}">`)}</div></details>`;
+   <div id="qaPause" style="text-align:center;margin-top:12px"><button type="button" class="btn sm soft" style="--c:var(--lilac)">Not sure? Pause it for 48 hours</button></div>
+   <details style="margin-top:8px"${opt.note ? ' open' : ''}><summary>Add a note or change the date</summary><div class="row">${field('Note', `<input type="text" name="note" placeholder="e.g. Trader Joe's" value="${esc(opt.note || '')}">`)}${field('Date', `<input type="date" name="d" value="${today()}">`)}</div></details>`;
   const ov = modal(kind === 'inc' ? 'Add income' : 'Add spending', body, { noActs: true, color: 'var(--expense)' });
   const chips = ov.querySelector('#qaChips');
   const draw = () => {
@@ -756,8 +799,10 @@ function quickAdd(opt = {}) {
     ov.querySelector('.modal').style.setProperty('--c', kind === 'inc' ? 'var(--income)' : 'var(--expense)');
     ov.querySelector('.hd h3').textContent = kind === 'inc' ? 'Add income' : 'Add spending';
     ov.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.k === kind));
+    const pz = ov.querySelector('#qaPause'); if (pz) pz.classList.toggle('hide', kind !== 'exp');
   };
   draw();
+  ov.querySelector('#qaPause button').onclick = () => { const amt = num(ov.querySelector('[name=amt]').value); const note = ov.querySelector('[name=note]').value.trim(); if (!(amt > 0)) { $('#qaHint').innerHTML = '<span class="neg"><b>Type an amount first.</b></span>'; return; } S.wants = S.wants || []; S.wants.push({ id: uid(), name: note || 'Something I wanted', amt, ts: Date.now() }); closeModal(); save(); render(); toast('Paused for 48 hours'); };
   ov.querySelectorAll('.seg button').forEach(b => b.onclick = () => { kind = b.dataset.k; draw(); });
   const amtEl = ov.querySelector('[name=amt]');
   chips.addEventListener('click', e => {
@@ -775,7 +820,7 @@ function togglePaid(id, d) {
   const b = S.bills.find(x => x.id === id); if (!b) return;
   const k = pkey(id, d);
   if (S.paid[k]) { S.tx = S.tx.filter(t => t.id !== S.paid[k]); delete S.paid[k]; toast(b.name + ' marked unpaid'); }
-  else { const t = addTx({ kind: 'exp', amt: b.amt, d: d > today() ? today() : d, cat: b.cat || 'bills', note: b.name, bill: id, billDate: d }); S.paid[k] = t.id; toast('✓ ' + b.name + ' paid'); }
+  else { const t = addTx({ kind: 'exp', amt: b.amt, d: d > today() ? today() : d, cat: b.cat || 'bills', note: b.name, bill: id, billDate: d }); S.paid[k] = t.id; toast('✓ ' + b.name + ' paid'); setTimeout(() => celebrate(false), 60); }
   save(); render();
 }
 function billForm(b) {
@@ -852,11 +897,15 @@ const ACT = {
   delbill: d => { closeModal(); confirmBox('Delete bill?', 'Past payments stay in your spending log.', 'Delete', () => { S.bills = S.bills.filter(b => b.id !== d.id); }, true); },
   newfund: () => fundForm(), editfund: d => fundForm(S.funds.find(f => f.id === d.id)),
   delfund: d => { closeModal(); confirmBox('Delete fund?', 'The fund and its history are removed. Money you moved into it is not added back to your balance.', 'Delete', () => { S.funds = S.funds.filter(f => f.id !== d.id); S.tx = S.tx.filter(t => t.fund !== d.id); }, true); },
-  deposit: d => { const f = S.funds.find(x => x.id === d.id); moneyForm('Add to ' + f.name, 'var(--savings)', 'Amount to move into this fund', (a, dt) => { addTx({ kind: 'save', amt: a, d: dt, fund: f.id, cat: 'save', note: f.name }); toast(fmt(a) + ' saved to ' + f.name); }); },
+  deposit: d => { const f = S.funds.find(x => x.id === d.id); moneyForm('Add to ' + f.name, 'var(--savings)', 'Amount to move into this fund', (a, dt) => { const was = fundSaved(f); addTx({ kind: 'save', amt: a, d: dt, fund: f.id, cat: 'save', note: f.name }); toast(fmt(a) + ' saved to ' + f.name); if (f.target && was < f.target && fundSaved(f) >= f.target) setTimeout(() => celebrate(true), 300); }); },
   withdraw: d => { const f = S.funds.find(x => x.id === d.id); moneyForm('Take out of ' + f.name, 'var(--sage)', 'Amount to take back into spending', (a, dt) => { addTx({ kind: 'wd', amt: a, d: dt, fund: f.id, cat: 'save', note: f.name }); }); },
   newdebt: () => debtForm(), editdebt: d => debtForm(S.debts.find(x => x.id === d.id)),
   deldebt: d => { closeModal(); confirmBox('Delete debt?', 'This removes it from your payoff plan.', 'Delete', () => { S.debts = S.debts.filter(x => x.id !== d.id); }, true); },
-  debtpay: d => { const db = S.debts.find(x => x.id === d.id); moneyForm('Payment to ' + db.name, 'var(--debt)', 'Payment amount', (a, dt) => { addTx({ kind: 'exp', amt: a, d: dt, cat: 'debt', debt: db.id, note: db.name }); db.bal = r2(Math.max(0, db.bal - a)); toast(db.bal <= 0 ? '🎉 ' + db.name + ' paid off!' : fmt(a) + ' paid'); }); },
+  debtpay: d => { const db = S.debts.find(x => x.id === d.id); moneyForm('Payment to ' + db.name, 'var(--debt)', 'Payment amount', (a, dt) => { addTx({ kind: 'exp', amt: a, d: dt, cat: 'debt', debt: db.id, note: db.name }); db.bal = r2(Math.max(0, db.bal - a)); toast(db.bal <= 0 ? '🎉 ' + db.name + ' paid off!' : fmt(a) + ' paid'); if (db.bal <= 0) setTimeout(() => celebrate(true), 300); }); },
+  focus: () => { S.settings.focus = !S.settings.focus; save(); if (S.settings.focus) location.hash = '#/today'; closeModal(); render(); toast(S.settings.focus ? 'Focus mode on' : 'Showing everything'); },
+  wantadd: () => modal('Pause a buy for 48 hours', `${field('What is it?', `<input type="text" name="name" placeholder="e.g. New sneakers" autofocus>`)}${field('About how much?', `<input type="text" inputmode="decimal" name="amt" placeholder="0.00">`)}<p class="muted small">In 48 hours you decide: buy it, or let it go and count the win.</p>`, { submit: 'Pause it', color: 'var(--lilac)', onSubmit: f => { if (!f.name.trim()) return false; S.wants = S.wants || []; S.wants.push({ id: uid(), name: f.name.trim(), amt: num(f.amt), ts: Date.now() }); toast('Paused. Check back in 48 hours.'); } }),
+  wantdrop: d => { const w = S.wants.find(x => x.id === d.id); if (!w) return; S.wants = S.wants.filter(x => x.id !== d.id); S.skipped = r2((S.skipped || 0) + w.amt); save(); render(); toast('Let go: ' + fmt(w.amt) + ' stays in your pocket'); celebrate(false); },
+  wantbuy: d => { const w = S.wants.find(x => x.id === d.id); if (!w) return; S.wants = S.wants.filter(x => x.id !== d.id); save(); quickAdd({ amt: w.amt, note: w.name }); },
   method: d => { S.debtMethod = d.m; save(); render(); },
   move: () => { const envs = S.cats.filter(c => c.env).map(c => [c.id, c.name]); modal('Move money between envelopes', `<div class="row">${field('From', sel('from', envs, envs[0] && envs[0][0]))}${field('To', sel('to', envs, envs[1] && envs[1][0]))}</div>${field('Amount', `<input class="in amount-in" name="amt" inputmode="decimal" placeholder="0.00">`)}<p class="muted small">Moves count for ${monthLabel(viewMonth)}.</p>`, { color: 'var(--flow)', onSubmit: f => { const a = num(f.amt); if (!(a > 0) || f.from === f.to) { toast('Pick two envelopes and an amount'); return false; } S.moves.push({ id: uid(), m: viewMonth, from: f.from, to: f.to, amt: a }); toast('Moved ' + fmt(a)); } }); },
   newcat: () => modal('New category', `${field('Name', `<input type="text" name="name" placeholder="e.g. Pets" autofocus>`)}${field('Monthly budget', `<input type="text" inputmode="decimal" name="budget" placeholder="0.00">`)}`, { color: 'var(--expense)', onSubmit: f => { if (!f.name.trim()) return false; S.cats.push({ id: uid(), name: f.name.trim(), budget: num(f.budget), env: true, roll: true }); } }),
@@ -878,6 +927,7 @@ const CHG = {
   roll: (el, d) => { const c = S.cats.find(x => x.id === d.id); if (c) c.roll = el.checked; },
   set: (el, d) => { S.settings[d.k] = el.value; if (d.k === 'currency') _fmtCache = {}; },
   setnum: (el, d) => { S.settings[d.k] = num(el.value); },
+  setbool: (el, d) => { S.settings[d.k] = el.checked; },
   payamount: el => { S.settings.payAmount = num(el.value); },
   debtextra: el => { S.debtExtra = num(el.value); },
   planname: (el, d) => { const l = S.plan.find(x => x.id === d.id); if (l) l.name = el.value; },
@@ -889,7 +939,7 @@ function bindSetup() {
   f.onsubmit = e => {
     e.preventDefault(); const x = Object.fromEntries(new FormData(f).entries());
     Object.assign(S.settings, { name: x.name.trim(), currency: x.currency, startBalance: num(x.startBalance), payAmount: num(x.payAmount), payFreq: x.payFreq, payAnchor: x.payAnchor, theme: x.theme, startDate: today(), setupDone: true });
-    _fmtCache = {}; save(); location.hash = '#/today'; render();
+    _fmtCache = {}; checkIn(); save(); location.hash = '#/today'; render();
     setTimeout(() => modal('Next: your bills', `<p style="margin-top:0">Add the bills you pay (rent, phone, subscriptions, insurance). The app holds that money back from your safe-to-spend number until each one is paid.</p>`, { submit: 'Add a bill', color: 'var(--bills)', onSubmit: () => { setTimeout(() => billForm(), 50); } }), 250);
   };
 }
@@ -932,6 +982,8 @@ function seedDemo() {
   const ly = +t.slice(0, 4) - 1;
   s.archive = [{ year: ly, months: Array.from({ length: 12 }, (_, i) => ({ inc: 3700 + (i % 3 === 2 ? 1850 : 0), exp: r2(2900 + Math.sin(i) * 380 + (i === 11 ? 700 : 0)), sav: 320, left: 0 })).map(m => ({ ...m, left: r2(m.inc - m.exp - m.sav) })), cats: { Bills: 19320, Groceries: 4620, 'Debt payments': 5880, Dining: 1490, 'Gas & transport': 2050, Shopping: 940, Fun: 760, Gifts: 610 } }];
   s.tx = tx;
+  s.wants = [{ id: 'w1', name: 'Wireless earbuds', amt: 89, ts: Date.now() - 50 * 3600e3 }, { id: 'w2', name: 'Throw blanket', amt: 42, ts: Date.now() - 20 * 3600e3 }];
+  s.skipped = 136; s.checkins = Array.from({ length: 6 }, (_, i) => addD(t, -i)).reverse();
   return s;
 }
 
@@ -951,6 +1003,7 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferr
 if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (S.settings.theme === 'auto') render(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 S = load();
+if (S.settings.setupDone) checkIn();
 if (DEMO && !localStorage.getItem(KEY)) save();
 go();
 if (/^https?:$/.test(location.protocol) && 'serviceWorker' in navigator) {
