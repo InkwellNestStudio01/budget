@@ -726,7 +726,7 @@ function viewSettings() {
 
 function viewSetup() {
   const st = S.settings;
-  return `<div class="top"><div class="nameblock"><div class="who">Welcome</div><div class="what">· Safe-to-spend budget · 2-minute setup ·</div></div><div class="topacts"><button class="icon-btn" data-act="theme" aria-label="Switch light or dark mode">☾</button></div></div>
+  return `<div class="top"><div class="nameblock"><div class="who">Welcome</div><div class="what">· Safe-to-spend budget · Quick setup ·</div></div><div class="topacts"><button class="icon-btn" data-act="theme" aria-label="Switch light or dark mode">☾</button></div></div>
   <div class="grid"><section class="card s4" style="--c:var(--income)"><div class="hd"><h3>Let's set you up</h3></div><form class="bd" id="setupForm">
   <p style="margin-top:0">Answer a few questions and the app will tell you how much is <b>safe to spend</b> until your next payday. Everything stays on this device. There's no bank login and no account.</p>
   <div class="row">${field('Your name', `<input type="text" name="name" value="${esc(st.name)}" placeholder="e.g. Jordan" autofocus>`)}${field('Currency', sel('currency', CURRENCIES, st.currency))}</div>
